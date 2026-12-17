@@ -1,3 +1,6 @@
 numpy==2.5.5
 opencv-python==5.1.0.95
 pyrealsense2==2.59.2.11152
+trimesh==5.2.5
+scipy==1.18.1
+scikit-image==0.26.0
