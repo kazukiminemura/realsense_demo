@@ -1,11 +1,14 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import pyrealsense2 as rs
 
-from sdk_demos import Examples, distance_cm, remove_background
 from grabcuts import comparison, refine_foreground
+from sdk_demos import Examples, distance_cm, remove_background
+from sdk_detector import detect
+from sdk_sensors import Latency, Motion
 
 
 class DemoTests(unittest.TestCase):
@@ -61,3 +64,45 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(demo.count, 1)
         demo.adjust(10)
         self.assertEqual(demo.count, 4)
+
+
+class ExtraDemoTests(unittest.TestCase):
+    def test_no_imu(self):
+        motion = Motion()
+        motion.start(SimpleNamespace(sensors=[]))
+        self.assertIn("IMU非搭載", motion.draw(None, "D415")[1])
+
+    def test_motion_integrates_gyro_and_corrects_tilt(self):
+        motion = Motion()
+        motion.update(rs.stream.accel, 0, np.array([0, -9.81, 0]))
+        for t in range(0, 1001, 10):
+            motion.update(rs.stream.gyro, t, np.array([0, np.pi / 2, 0]))
+        np.testing.assert_allclose(motion.rotation[:, 2], [1, 0, 0], atol=1e-6)
+        motion.update(rs.stream.accel, 1010, np.array([9.81, 0, 0]))
+        self.assertLess(motion.rotation[1, 0], 0)
+
+    def test_marker_matched_once_and_expires(self):
+        demo = Latency()
+        rgb = SimpleNamespace(frame_timestamp_domain=rs.timestamp_domain.hardware_clock)
+        with patch("sdk_sensors.monotonic", side_effect=[10, 10, 10.075, 10.1, 12]):
+            image, _ = demo.draw(np.zeros((480, 640, 3), np.uint8))
+            self.assertEqual(demo.displayed(rgb), "")
+            demo.draw(image)
+            demo.draw(image)
+            np.testing.assert_allclose(demo.samples, [75])
+            demo.draw(image)
+            self.assertFalse(demo.samples)
+
+    def test_detection_scale_and_threshold(self):
+        raw = np.zeros((1, 3549, 85), np.float32)
+        raw[0, 530, 4:6] = [0.8, 0.75]
+        color = np.zeros((480, 640, 3), np.uint8)
+
+        def model(blob):
+            self.assertEqual(blob.shape, (1, 3, 416, 416))
+            return [raw]
+
+        image, count = detect(model, color, 0.4)
+        self.assertEqual(count, 1)
+        self.assertTrue(image[117, 117].any())
+        self.assertEqual(detect(model, color, 0.7)[1], 0)

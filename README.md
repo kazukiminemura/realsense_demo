@@ -1,10 +1,10 @@
 # RealSense D415
 
-## SDK デモ 7種
+## SDK デモ 10種
 
-採寸やスキャンなどカメラを使うアプリを閉じ、Windows で `sdk_demos.cmd` をダブルクリックします。上部のボタンまたは数字キー 1〜7 で切り替え、Esc で終了します。画像や点群は保存しません。
+採寸やスキャンなどカメラを使うアプリを閉じ、Windows で `sdk_demos.cmd` をダブルクリックします。上部のボタンまたは数字キー 1〜9・0 で切り替え、Esc で終了します。画像や点群は保存しません。
 
-[librealsense 公式サンプル](https://github.com/realsenseai/librealsense/tree/master/examples)から D415 単体で試せる7本を選び、主要機能を Python で再実装しました。
+[librealsense 公式サンプル](https://github.com/realsenseai/librealsense/tree/master/examples)を参考に Python で実装しました。Motion の姿勢計測には IMU 搭載機が必要です。
 
 | キー | デモ・公式の参照先 | 操作 |
 | --- | --- | --- |
@@ -15,6 +15,13 @@
 | 5 | [3D点群](https://github.com/realsenseai/librealsense/tree/master/examples/pointcloud) | ドラッグで回転、ホイールでズーム、右クリックで初期位置に戻す |
 | 6 | [深度補正](https://github.com/realsenseai/librealsense/tree/master/examples/post-processing) | 左が元画像、右が補正後。ホイールで間引き、空間補正、時間補正、穴埋めの適用段階を変更 |
 | 7 | [輪郭補正](https://github.com/realsenseai/librealsense/tree/master/wrappers/opencv/grabcuts) | 左は深度のみ、右は色と深度で輪郭を補正。左右どちらかの物をクリックすると、その点の15cm奥までを手前の候補にします。ホイールで10cmずつ調整、右クリックで1mに戻します |
+| 8 | Motion | カメラのピッチ・ヨー・ロールを表示。右クリックで基準を再設定。重力で傾きを補正しますが、ヨーは時間とともにずれます。D415では非対応の案内を表示します |
+| 9 | DNN（OpenVINO） | [YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) で80種類の物体をCPUで検出。ホイールで信頼度の下限を5ポイントずつ変更。右クリックで40%に戻します |
+| 0 | Latency | 画面左のマーカー全体と白い余白をカメラに映します。表示要求から再撮影した映像の取得までの直近30件の中央値を表示。右クリックで再計測 |
+
+初回は `sdk_demos.cmd` が OpenVINO をインストールします。9を初めて開くとモデル（約20 MB）を取得し、SHA-256 を確認して `.venv/sdk_models` に保存します。映像はPC内で処理します。
+
+Latency の大きな数値にはモニターの表示待ちとカメラの取り込み時間が含まれます。マーカーが読めないときは `-- ms` です。下部の「RGB時刻 → 描画要求」はPCと比較可能なフレーム時刻がある場合のみ表示します。USB受信時刻が基準になる場合があり、露光開始やモニターの実際の発光時刻は特定できません。
 
 ホイールの代わりに左右の矢印キーも使えます。測定値は目安です。輪郭付近では背後の深度を拾うことがあります。
 

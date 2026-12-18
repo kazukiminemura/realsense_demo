@@ -1,6 +1,7 @@
 """Librealsense examples adapted for a single D415 and a shared Tk window."""
 
 import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 from tkinter import messagebox
 
@@ -12,6 +13,8 @@ from capture import Camera
 from demo import depth_view, render
 from grabcuts import comparison, remove_background
 from preview_utils import photo, project
+from sdk_detector import detect, load_detector
+from sdk_sensors import Latency, Motion
 
 NAMES = (
     "4画面",
@@ -21,6 +24,9 @@ NAMES = (
     "3D点群",
     "深度補正",
     "輪郭補正",
+    "Motion",
+    "OpenVINO",
+    "Latency",
 )
 BG, PANEL, MINT = "#0c131c", "#1a2938", "#6de5c1"
 
@@ -56,9 +62,19 @@ class Examples:
         self.camera = camera
         self.align = [camera.align, rs.align(rs.stream.depth)]
         self.pc = rs.pointcloud()
+        self.loader = ThreadPoolExecutor(max_workers=1)
+        self.model = self.motion = None
         self.select(0)
 
+    def close(self):
+        if self.motion:
+            self.motion.close()
+        self.loader.shutdown(wait=False)
+
     def select(self, mode):
+        if self.motion:
+            self.motion.close()
+            self.motion = None
         self.mode = mode
         self.reverse = False
         self.limit = 1.0
@@ -67,6 +83,15 @@ class Examples:
         self.angles = np.zeros(2)
         self.zoom = 1.0
         self.count = 4
+        if mode == 7:
+            self.motion = Motion()
+            self.motion.start(self.camera.pipeline.get_active_profile().get_device())
+        elif mode == 8:
+            self.threshold = 0.4
+            if self.model is None or (self.model.done() and self.model.exception()):
+                self.model = self.loader.submit(load_detector)
+        elif mode == 9:
+            self.latency = Latency()
         if mode == 5:
             self.filters = (
                 rs.decimation_filter(),
@@ -86,6 +111,8 @@ class Examples:
             self.zoom = np.clip(self.zoom * 1.12**steps, 0.2, 6)
         elif self.mode == 5:
             self.count = int(np.clip(self.count + steps, 1, 4))
+        elif self.mode == 8:
+            self.threshold = float(np.clip(self.threshold + steps * 0.05, 0.1, 0.95))
 
     def measure(self, color, depth):
         if not self.pair:
@@ -115,6 +142,23 @@ class Examples:
         depth = frames.get_depth_frame()
         rgb = frames.get_color_frame()
         color = np.asarray(rgb.get_data())
+        if self.mode == 7:
+            return self.motion.draw(color, self.camera.name)
+        if self.mode == 8:
+            if not self.model.done():
+                return color, "OpenVINO 準備中…　初回のみモデルを取得します（約20 MB）"
+            if self.model.exception():
+                return (
+                    color,
+                    f"右クリックで再試行　／　{str(self.model.exception())[:70]}",
+                )
+            image, count = detect(self.model.result(), color, self.threshold)
+            return (
+                image,
+                f"OpenVINO CPU　検出 {count}件　／　信頼度 {self.threshold:.0%} 以上　ホイールで調整",
+            )
+        if self.mode == 9:
+            return self.latency.draw(color)
         if self.mode == 1:
             heat, _ = depth_view(depth)
             mix = cv2.addWeighted(color, 0.55, heat, 0.45, 0)
@@ -167,15 +211,16 @@ class Viewer:
         for i, name in enumerate(NAMES):
             b = tk.Button(
                 bar,
-                text=f"{i + 1}  {name}",
+                text=f"{(i + 1) % 10}  {name}",
                 borderwidth=0,
                 pady=9,
                 font=("Yu Gothic UI", 11, "bold"),
                 activebackground=MINT,
                 command=lambda i=i: self.switch(i),
             )
-            b.pack(side="left", fill="x", expand=True, padx=2)
-            root.bind(str(i + 1), lambda e, i=i: self.switch(i))
+            bar.columnconfigure(i % 5, weight=1, uniform="tabs")
+            b.grid(row=i // 5, column=i % 5, sticky="ew", padx=2, pady=2)
+            root.bind(str((i + 1) % 10), lambda e, i=i: self.switch(i))
             self.tabs.append(b)
         self.hint = tk.Label(
             root, bg=PANEL, fg=MINT, font=("Yu Gothic UI", 13, "bold"), pady=10
@@ -259,6 +304,10 @@ class Viewer:
                         max(1, int(h * ratio)),
                     )
                     self.screen.configure(image=self.image)
+                    if self.examples.mode == 9:
+                        hint += self.examples.latency.displayed(
+                            frames.get_color_frame()
+                        )
                     self.hint.configure(
                         text="深度がありません。近くの点を選んでください"
                         if now < self.invalid_until
@@ -287,9 +336,12 @@ def main(initial=0):
         return
     try:
         viewer = Viewer(root, camera)
-        viewer.switch(initial)
-        root.deiconify()
-        root.mainloop()
+        try:
+            viewer.switch(initial)
+            root.deiconify()
+            root.mainloop()
+        finally:
+            viewer.examples.close()
     finally:
         camera.close()
 
