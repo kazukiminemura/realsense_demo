@@ -54,6 +54,47 @@ class ObjectTests(unittest.TestCase):
             self.m.detect(frame).dimensions, [0.12, 0.28], atol=0.005
         )
 
+    def test_side_with_small_edge_jitter(self):
+        self.hold(bottle())
+        for i in range(16):
+            self.m.update(bottle(0.08 + 0.004 * (-1) ** i))
+        self.assertIsNotNone(self.m.result)
+        np.testing.assert_allclose(
+            self.m.result.dimensions, [0.12, 0.08, 0.28], atol=0.005
+        )
+
+    def test_manual_side_before_automatic_lock(self):
+        self.hold(bottle())
+        self.m.update(bottle(0.08))
+        self.assertIsNone(self.m.section)
+        self.m.advance()
+        np.testing.assert_allclose(
+            self.m.result.dimensions, [0.12, 0.08, 0.28], atol=0.005
+        )
+
+    def test_lost_or_wrong_height_does_not_reuse_previous_side(self):
+        self.hold(bottle())
+        self.m.update(bottle(0.08))
+        for invalid in (BG, sphere()):
+            with self.assertRaises(NotReady):
+                self.m.update(invalid)
+            self.m.advance()
+            self.assertIsNone(self.m.result)
+        self.assertIn("cm", self.m.height_warning)
+        self.m.update(bottle(0.08))
+        self.m.advance()
+        self.assertIsNotNone(self.m.result)
+
+    def test_side_shift_away_from_crosshair(self):
+        self.hold(bottle())
+        d = bottle(0.08)
+        moved = BG.copy()
+        moved[:, 130:] = np.where(d[:, :-130] < 1, 0.8, moved[:, 130:])
+        self.hold(moved)
+        np.testing.assert_allclose(
+            self.m.result.dimensions, [0.12, 0.08, 0.28], atol=0.005
+        )
+
     def test_missing_background_and_empty_frame(self):
         self.m.calibrate([BG * 0])
         with self.assertRaises(NotReady):

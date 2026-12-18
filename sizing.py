@@ -63,6 +63,7 @@ class StableMeter:
 class Meter(StableMeter):
     motion_limit = 5
     plane = None
+    empty_frames = 0
 
     def calibrate(self, frames):
         self.history.clear()
@@ -99,6 +100,8 @@ class Meter(StableMeter):
         self.background = mask & (np.abs(distance - self.rays @ normal * depth) < 0.012)
 
     def detect(self, depth):
+        previous_empty = self.empty_frames
+        self.empty_frames = 0
         if self.plane is None:
             raise NotReady("空の台を登録してください")
         normal, distance = self.plane
@@ -113,6 +116,7 @@ class Meter(StableMeter):
         n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
         items = [j for j in range(1, n) if stats[j, cv2.CC_STAT_AREA] >= 650]
         if not items:
+            self.empty_frames = previous_empty + 1
             raise NotReady("枠の中に箱を置いてください")
         if len(items) > 1:
             raise NotReady("箱は1つだけ置いて、手を離してください")
@@ -122,6 +126,7 @@ class Meter(StableMeter):
         if min(x, y, cols - x - w, rows - y - h) <= MARGIN + 3:
             raise NotReady("箱全体が枠内に収まるように移動してください")
         obj = (labels == j) & valid
+        self.photo_mask = labels == j
         if self.background[obj].mean() < 0.92:
             raise NotReady("箱の下の台を確認できません。位置を変えてください")
         # Use the dominant height of the top face, excluding visible side walls.

@@ -9,12 +9,14 @@ from time import monotonic
 from tkinter import messagebox
 
 import cv2
+import numpy as np
 
 from capture import Camera
 from corner_meter import CornerMeter
 from free_meter import BackgroundMeter, FreeMeter
 from object_meter import ObjectMeter
 from object_model import preview, reconstruct, save_model
+from product_photo import ProductPhotos
 from sizing import MARGIN, Meter, NotReady
 
 
@@ -68,6 +70,7 @@ class MeasureApp:
         self.samples = None
         self.model = self.result = self.drag_start = None
         self.folder = LOG.parent
+        self.new_photos()
         self.build()
         for key, action in {
             "c": self.register,
@@ -187,14 +190,67 @@ class MeasureApp:
         self.calibrate.pack(side="left")
         self.reset_button = button(actions, "やり直す", self.reset)
         self.reset_button.pack(side="left", padx=10)
-        self.note = label(actions, "", 14, MUTED)
-        self.note.pack(side="left")
-        self.next_button = button(actions, "手動で確定", self.advance)
+        self.note = label(actions, "商品写真を自動保存", 14, MUTED)
+        self.note.pack(side="left", padx=8)
+        self.next_button = button(actions, "手動で確定", self.advance, True)
         self.save_button = button(actions, "CSVに保存", self.save)
         self.open_button = button(
             actions, "保存先を開く", lambda: os.startfile(self.folder.resolve())
         )
         self.again = button(actions, "次を測る", self.reset, True)
+        self.photo_button = button(actions, "商品写真", self.cycle_photo)
+
+    def new_photos(self):
+        self.photos = ProductPhotos()
+        self.photo_index = -1
+        self.clean_rgb = None
+        self.folder = LOG.parent
+
+    def take_photo(self, name, outline=None):
+        if name in self.photos.previews or self.photos.error:
+            return
+        if outline is not None:
+            mask = np.zeros(self.meter.area.shape, "uint8")
+            cv2.fillPoly(mask, [outline], 1)
+        elif isinstance(self.meter, Meter):
+            mask = self.meter.photo_mask
+        else:
+            mask = self.meter.product_mask
+        root = LOG.parent / (
+            "models" if isinstance(self.meter, ObjectMeter) else "photos"
+        )
+        self.photos.take(root, name, self.clean_rgb, mask)
+        if self.photos.folder is not None:
+            self.folder = self.photos.folder
+        self.note.config(
+            text="写真の保存に失敗"
+            if self.photos.error
+            else f"撮影済み  {len(self.photos.previews)} 枚"
+        )
+
+    def cycle_photo(self):
+        shots = list(self.photos.previews.items())
+        if not shots:
+            return
+        self.photo_index += 1
+        if self.photo_index >= len(shots):
+            self.photo_index = -1
+            self.photo_button.config(text="商品写真")
+            self.note.config(text=f"撮影済み  {len(shots)} 枚")
+            if self.model is not None:
+                self.show(preview(self.model, self.yaw))
+            elif self.result is not None:
+                self.show(self.measured_view)
+            return
+        name, pic = shots[self.photo_index]
+        self.photo_button.config(
+            text="次の写真" if self.photo_index + 1 < len(shots) else "結果に戻る"
+        )
+        self.note.config(
+            text={"front": "正面", "side": "側面", "angle": "斜め", "top": "上面"}[name]
+            + "・白背景"
+        )
+        self.show(pic)
 
     def blank(self):
         self.image = tk.PhotoImage(width=640, height=480)
@@ -218,7 +274,7 @@ class MeasureApp:
         handheld = isinstance(self.meter, BackgroundMeter)
         can_reset = handheld and self.meter.background is not None
         can_open = done and self.folder.exists()
-        state = (done, manual, can_reset, can_open)
+        state = (done, manual, can_reset, can_open, bool(self.photos.previews))
         if self.control_state == state:
             return
         self.control_state = state
@@ -228,6 +284,7 @@ class MeasureApp:
             self.again,
             self.open_button,
             self.reset_button,
+            self.photo_button,
         ):
             if widget.winfo_manager():
                 widget.pack_forget()
@@ -237,6 +294,8 @@ class MeasureApp:
             if can_open:
                 self.open_button.pack(side="right", padx=8)
             self.save_button.pack(side="right")
+            if self.photos.previews:
+                self.photo_button.pack(side="right", padx=8)
         else:
             if can_reset:
                 self.reset_button.pack(side="left", padx=10, before=self.note)
@@ -245,6 +304,8 @@ class MeasureApp:
                 self.next_button.pack(side="right")
 
     def start_crop(self, e):
+        if self.photo_index >= 0:
+            return
         if self.model is not None:
             self.rotation_start = e.x
         elif (
@@ -255,6 +316,8 @@ class MeasureApp:
             self.drag_start = self.drag_end = (e.x, e.y)
 
     def move_crop(self, e):
+        if self.photo_index >= 0:
+            return
         if self.model is not None:
             self.yaw += (e.x - getattr(self, "rotation_start", e.x)) * 0.012
             self.rotation_start = e.x
@@ -308,10 +371,11 @@ class MeasureApp:
 
     def clear(self):
         self.model = self.drag_start = None
-        self.folder = LOG.parent
+        self.new_photos()
+        self.photo_button.config(text="商品写真")
         self.display()
         self.controls()
-        self.note.config(text="")
+        self.note.config(text="商品写真を自動保存")
         self.mode.config(text=self.MODES[type(self.meter)] + "  ▾")
         self.calibrate.config(
             text="台を撮り直す" if isinstance(self.meter, Meter) else "背景を撮り直す"
@@ -352,26 +416,42 @@ class MeasureApp:
             and not self.result
             and monotonic() - self.last < 0.5
         ):
+            front = self.meter.front is None
             self.meter.advance()
+            if (
+                isinstance(self.meter, ObjectMeter)
+                and front
+                and self.meter.front is not None
+            ):
+                self.take_photo("front")
             if isinstance(self.meter, ObjectMeter) and self.meter.result:
                 self.finish_object()
 
     def finish_object(self):
         meter = self.meter
         self.display(meter.result)
+        self.measured_view = cv2.resize(self.clean_rgb, (640, 480))
+        self.take_photo("side")
         self.guide(2, "3Dモデルを生成中", "測定が終わりました。")
         self.root.update_idletasks()
         try:
             self.model = reconstruct(
-                meter.front_mask, meter.side_mask, meter.result.dimensions
+                meter.front_mask,
+                meter.side_mask,
+                meter.result.dimensions,
+                shared_axis=meter.shared[0],
             )
             self.yaw = 0.62
             self.show(preview(self.model, self.yaw))
-            self.folder = save_model(self.model, LOG.parent / "models")
+            self.folder = save_model(
+                self.model, LOG.parent / "models", folder=self.photos.folder
+            )
             self.guide(
                 2,
                 "採寸完了",
-                "推定3Dモデルを保存しました。左右にドラッグすると回転します。",
+                "商品写真と推定3Dモデルを保存しました。「商品写真」で白背景を確認できます。"
+                if not self.photos.error
+                else "3Dモデルを保存しました。写真の保存に失敗しました。",
             )
         except (ValueError, OSError, RuntimeError) as exc:
             self.guide(2, "3D保存エラー", f"寸法は保存できます。{exc}")
@@ -388,13 +468,22 @@ class MeasureApp:
             self.controls()
             cv2.rectangle(rgb, self.drag_start, self.drag_end, (255, 210, 127), 2)
             return
-        if general and meter.crop:
-            a, b, c, d = meter.crop
-            cv2.rectangle(rgb, (a, b), (c, d), (255, 210, 127), 2)
+        native = getattr(self.camera, "photo_rgb", None)
+        self.clean_rgb = native if native is not None else rgb.copy()
+        first = getattr(meter, "front", None) is None
         box = meter.update(depth, rgb) if general else meter.update(depth)
+        if first and getattr(meter, "front", None) is not None:
+            self.take_photo("front", None if general else meter.front_outline)
         if general and box:
             self.finish_object()
             return
+        if box is not None:
+            if isinstance(meter, Meter):
+                self.take_photo("top")
+            else:
+                self.take_photo(
+                    "angle" if isinstance(meter, CornerMeter) else "side", box.outline
+                )
         if isinstance(meter, FreeMeter) and meter.phase == "回転待ち":
             self.guide(1, "箱を横に90度回す", "一度枠から外し、側面を映してください。")
             self.controls(manual="側面に進む")
@@ -406,6 +495,11 @@ class MeasureApp:
             )
             return
         outline = meter.history[-1].outline
+        if general:
+            selected = meter.product_mask.astype(bool)
+            rgb[selected] = (
+                rgb[selected] * 0.82 + np.array([50, 235, 190]) * 0.18
+            ).astype("uint8")
         if isinstance(meter, CornerMeter):
             cv2.line(rgb, outline[0], outline[3], (99, 227, 192), 2)
         ready = box is not None or (general and meter.section is not None)
@@ -418,6 +512,7 @@ class MeasureApp:
             cv2.LINE_AA,
         )
         if box:
+            self.measured_view = rgb.copy()
             self.display(box)
             self.controls(True)
             hint = (
@@ -429,24 +524,25 @@ class MeasureApp:
         elif general:
             side = meter.front is not None
             dims = (meter.section or meter.history[-1]).dimensions
-            if not side or (ready and meter.changed):
-                self.outputs[int(side)].config(text=f"{dims[0] * 100:.1f}")
-            self.outputs[2].config(text=f"{dims[1] * 100:.1f}")
+            self.outputs[int(side)].config(
+                text=f"{dims[1 - meter.shared[1] if side else 0] * 100:.1f}"
+            )
+            if not side:
+                self.outputs[2].config(text=f"{dims[1] * 100:.1f}")
             if side and not (ready and meter.changed):
                 self.guide(
                     1,
-                    "横に90度回す",
-                    "上下を変えずに回し、側面で止めます。自動で進まない場合は下のボタンで確定できます。",
+                    "側面を見せる",
+                    "物を回して止めます。自動で進まない場合は「側面を確定」を押します。",
                 )
             else:
                 self.guide(
                     int(side),
                     "そのまま止める",
-                    ("側面" if side else "正面") + "を自動で測定しています。",
+                    ("側面" if side else "正面")
+                    + "を測定中。輪郭が欠けたら物全体をドラッグで囲みます。",
                 )
-            self.controls(
-                manual="側面を確定" if ready and side and not meter.changed else None
-            )
+            self.controls(manual="側面を確定  N" if side else None)
         else:
             self.controls()
             self.guide(1, "そのまま止める", "緑の輪郭が出るまでお待ちください。")
@@ -472,9 +568,23 @@ class MeasureApp:
                 if self.model is not None:
                     return
             except NotReady as error:
+                if isinstance(self.meter, Meter) and self.meter.empty_frames == 3:
+                    self.new_photos()
+                    self.note.config(text="商品写真を自動保存")
+                    self.photo_button.config(text="商品写真")
+                self.photo_index = -1
                 self.controls()
                 side = getattr(self.meter, "front", None) is not None
                 title = "側面を映す" if side else "物を中央に映す"
+                if isinstance(self.meter, ObjectMeter) and self.meter.height_warning:
+                    title = "共通の辺を確認"
+                    cv2.polylines(
+                        rgb,
+                        [self.meter.side_candidate.outline],
+                        True,
+                        (255, 142, 82),
+                        3,
+                    )
                 if isinstance(self.meter, Meter):
                     title = "箱を台に置く"
                 if isinstance(self.meter, CornerMeter):
@@ -484,6 +594,9 @@ class MeasureApp:
                     title,
                     str(error),
                 )
+            if isinstance(self.meter, ObjectMeter) and self.meter.crop:
+                a, b, c, d = self.meter.crop
+                cv2.rectangle(rgb, (a, b), (c, d), (255, 210, 127), 2)
             if isinstance(self.meter, BackgroundMeter):
                 cv2.drawMarker(
                     rgb, (320, 240), (99, 227, 192), markerSize=20, thickness=2
@@ -495,7 +608,8 @@ class MeasureApp:
                     cv2.line(
                         rgb, (x, y), (x + dx * 26, y + dy * 26), (228, 251, 248), 3
                     )
-        self.show(rgb)
+        if self.photo_index < 0:
+            self.show(rgb)
 
     def tick(self):
         try:

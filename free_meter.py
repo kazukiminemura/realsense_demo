@@ -135,6 +135,7 @@ class FreeMeter(BackgroundMeter):
         if face is None:
             return None
         if self.front is None:
+            self.front_outline = face.outline
             self.front = face.dimensions
             self.phase = "回転待ち"
             self.history.clear()

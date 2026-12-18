@@ -17,7 +17,13 @@ def half_span(surface, span):
     return np.clip(0.5 - relief / span, 0.025, 0.5)
 
 
-def reconstruct(front, side, dimensions):
+def reconstruct(front, side, dimensions, *, shared_axis=1):
+    if shared_axis == 0:
+        # The side shows an end along the front's width. Restore the original axes.
+        mesh = reconstruct(np.rot90(front), side, dimensions[[2, 1, 0]])
+        return mesh.apply_transform(
+            trimesh.transformations.rotation_matrix(-np.pi / 2, [0, 0, 1])
+        )
     # Volume axes: down, horizontal, depth. Center the silhouettes independently.
     volume = (front[:, :, None] != 0) & (side[:, None, :] != 0)
     if volume.sum() < 100:
@@ -44,9 +50,9 @@ def reconstruct(front, side, dimensions):
     return mesh
 
 
-def save_model(mesh, root):
-    path = Path(root) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    path.mkdir(parents=True)
+def save_model(mesh, root, *, folder=None):
+    path = folder or Path(root) / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    path.mkdir(parents=True, exist_ok=folder is not None)
     mesh.export(path / "model.glb")
     mesh.export(path / "model.obj")
     mesh.copy().apply_scale(1000).export(path / "model.stl")
