@@ -26,9 +26,10 @@ def depth_view(depth):
     intensity = cv2.convertScaleAbs(raw, alpha=255 * depth.get_units() / MAX_METERS)
     image = cv2.applyColorMap(255 - intensity, cv2.COLORMAP_TURBO)
     image[raw == 0] = 0
-    distance = depth.get_distance(WIDTH // 2, HEIGHT // 2)
+    center_xy = raw.shape[1] // 2, raw.shape[0] // 2
+    distance = depth.get_distance(*center_xy)
     center = f"{distance:.2f} m" if distance else "--"
-    cv2.drawMarker(image, (WIDTH // 2, HEIGHT // 2), (255, 255, 255), markerSize=16)
+    cv2.drawMarker(image, center_xy, (255, 255, 255), markerSize=16)
     return image, center
 
 

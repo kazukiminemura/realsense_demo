@@ -1,5 +1,23 @@
 # RealSense D415
 
+## SDK デモ 7種
+
+採寸やスキャンなどカメラを使うアプリを閉じ、Windows で `sdk_demos.cmd` をダブルクリックします。上部のボタンまたは数字キー 1〜7 で切り替え、Esc で終了します。画像や点群は保存しません。
+
+[librealsense 公式サンプル](https://github.com/realsenseai/librealsense/tree/master/examples)から D415 単体で試せる7本を選び、主要機能を Python で再実装しました。
+
+| キー | デモ・公式の参照先 | 操作 |
+| --- | --- | --- |
+| 1 | [4画面](https://github.com/realsenseai/librealsense/tree/master/examples/capture) | カラー、深度、左右赤外線を同時表示 |
+| 2 | [位置合わせ](https://github.com/realsenseai/librealsense/tree/master/examples/align) | 画像をクリックして深度とカラーのどちらを基準に重ねるか変更 |
+| 3 | [背景除去](https://github.com/realsenseai/librealsense/tree/master/examples/align-advanced) | ホイールで表示する距離の上限を10cmずつ変更。手前にある物はすべて残ります |
+| 4 | [2点間測定](https://github.com/realsenseai/librealsense/tree/master/examples/measure) | 1点目で静止、2点目で3次元の直線距離を表示。右クリックで再開 |
+| 5 | [3D点群](https://github.com/realsenseai/librealsense/tree/master/examples/pointcloud) | ドラッグで回転、ホイールでズーム、右クリックで初期位置に戻す |
+| 6 | [深度補正](https://github.com/realsenseai/librealsense/tree/master/examples/post-processing) | 左が元画像、右が補正後。ホイールで間引き、空間補正、時間補正、穴埋めの適用段階を変更 |
+| 7 | [輪郭補正](https://github.com/realsenseai/librealsense/tree/master/wrappers/opencv/grabcuts) | 左は深度のみ、右は色と深度で輪郭を補正。左右どちらかの物をクリックすると、その点の15cm奥までを手前の候補にします。ホイールで10cmずつ調整、右クリックで1mに戻します |
+
+ホイールの代わりに左右の矢印キーも使えます。測定値は目安です。輪郭付近では背後の深度を拾うことがあります。
+
 ## OBJECT METER — 台なしの一般物採寸（起動時のモード）
 
 ### 商品写真の自動撮影
